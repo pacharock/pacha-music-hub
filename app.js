@@ -1,0 +1,221 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+// 1) Crie um projeto em https://supabase.com e preencha estes dois valores.
+const SUPABASE_URL = 'https://hhomfrvryenqkciuncwj.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_eu3HHEprHisob5iueMFgUA_e__IT4AA';
+const ADMIN_EMAIL = 'jorge.espadadias@gmail.com';
+const BUCKET = 'pacha-audio';
+
+const $ = (id) => document.getElementById(id);
+const state = { supabase: null, user: null, profile: null, playlists: [], tracks: [], currentTrack: null, queue: [], queueIndex: -1, currentView: 'home' };
+const audio = $('audioPlayer');
+let toastTimer;
+
+function notify(message) {
+  const el = $('toast'); el.textContent = message; el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+}
+function safeText(value = '') { return String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function formatDate(value) { if (!value) return '—'; return new Date(value).toLocaleDateString('pt-BR', { day:'2-digit', month:'short', year:'numeric' }); }
+function formatTime(seconds) { if (!Number.isFinite(seconds)) return '0:00'; const m = Math.floor(seconds / 60); const s = Math.floor(seconds % 60); return `${m}:${String(s).padStart(2,'0')}`; }
+function isAdmin() { return state.profile?.role === 'admin' || state.user?.email?.toLowerCase() === ADMIN_EMAIL; }
+function setMessage(id, message, good = false) { const el = $(id); if (!el) return; el.textContent = message; el.style.color = good ? '#90d4a5' : '#d8787e'; }
+function coverMarkup(playlist, compact = false) { const categories = {'Lançamentos':'01 / NEW MUSIC','Ensaios':'02 / REHEARSAL','Repertório':'03 / SETLIST','Projetos':'04 / PROJECTS','Composições':'05 / WRITING','Outros':'06 / ARCHIVE'}; return `<div class="playlist-cover"><span class="cover-code">${safeText(categories[playlist.category] || 'PCH / COLLECTION')}</span>${compact ? '' : '<span class="cover-play">▶</span>'}</div>`; }
+
+async function init() {
+  if (SUPABASE_URL.startsWith('COLE_') || SUPABASE_ANON_KEY.startsWith('COLE_')) {
+    $('loginError').textContent = 'O site está pronto. Falta conectar o projeto Supabase — veja o arquivo LEIA-ME.';
+    $('loginButton').disabled = true; $('loginButton').style.opacity = '.5'; return;
+  }
+  state.supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  $('loginButton').addEventListener('click', login);
+  $('logoutButton').addEventListener('click', logout);
+  $('mobileMenuButton').addEventListener('click', () => $('sidebar').classList.toggle('open'));
+  document.querySelectorAll('[data-view]').forEach(btn => btn.addEventListener('click', () => navigate(btn.dataset.view)));
+  $('exploreButton').addEventListener('click', () => navigate('library'));
+  $('backToLibrary').addEventListener('click', () => navigate('library'));
+  $('topAvatar').addEventListener('click', () => navigate(isAdmin() ? 'admin' : 'library'));
+  $('searchInput').addEventListener('input', renderLibrary);
+  $('playlistForm').addEventListener('submit', createPlaylist);
+  $('uploadForm').addEventListener('submit', uploadTrack);
+  $('audioFile').addEventListener('change', () => $('fileName').textContent = $('audioFile').files[0]?.name || 'Nenhum arquivo selecionado');
+  document.querySelectorAll('[data-admin-tab]').forEach(btn => btn.addEventListener('click', () => switchAdminTab(btn.dataset.adminTab)));
+  $('playButton').addEventListener('click', togglePlayback);
+  $('prevButton').addEventListener('click', () => playQueueIndex(state.queueIndex - 1));
+  $('nextButton').addEventListener('click', () => playQueueIndex(state.queueIndex + 1));
+  $('seekBar').addEventListener('input', () => { if (audio.duration) audio.currentTime = Number($('seekBar').value) / 100 * audio.duration; });
+  $('volumeBar').addEventListener('input', () => audio.volume = Number($('volumeBar').value));
+  $('downloadButton').addEventListener('click', downloadCurrent);
+  audio.volume = .8;
+  const { data: { session } } = await state.supabase.auth.getSession();
+  state.supabase.auth.onAuthStateChange((_event, sessionNow) => { if (sessionNow?.user) setTimeout(() => loadUser(sessionNow.user), 0); else showLogin(); });
+  if (session?.user) await loadUser(session.user); else showLogin();
+}
+
+async function login() {
+  $('loginError').textContent = '';
+  const { error } = await state.supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.href.split('#')[0] } });
+  if (error) $('loginError').textContent = error.message;
+}
+async function logout() { await state.supabase.auth.signOut(); state.user = null; state.profile = null; showLogin(); }
+function showLogin() { $('loginScreen').classList.remove('hidden'); $('appShell').classList.add('hidden'); $('playerBar').classList.add('hidden'); }
+function showApp() { $('loginScreen').classList.add('hidden'); $('appShell').classList.remove('hidden'); $('playerBar').classList.remove('hidden'); }
+
+async function loadUser(user) {
+  state.user = user;
+  let { data: profile, error } = await state.supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
+  if (error) { $('loginError').textContent = `Não foi possível carregar o perfil: ${error.message}`; showLogin(); return; }
+  if (!profile) {
+    const { data, error: insertError } = await state.supabase.from('profiles').insert({ id:user.id, email:user.email, display_name:user.user_metadata?.full_name || user.email, avatar_url:user.user_metadata?.avatar_url || null }).select().single();
+    if (insertError) { $('loginError').textContent = 'Não foi possível criar seu perfil. Confira se executou o SQL de configuração.'; showLogin(); return; }
+    profile = data;
+  }
+  state.profile = profile;
+  if (user.email?.toLowerCase() === ADMIN_EMAIL && profile.role !== 'admin') {
+    const { data: promoted, error: promoteError } = await state.supabase.from('profiles').update({ role:'admin', status:'approved' }).eq('id',user.id).select().single();
+    if (!promoteError && promoted) state.profile = promoted;
+  }
+  if (state.profile.status !== 'approved') {
+    showLogin(); $('loginError').textContent = state.profile.status === 'blocked' ? 'Seu acesso está bloqueado. Fale com o administrador da banda.' : 'Sua solicitação foi recebida. Aguarde a aprovação do administrador.';
+    return;
+  }
+  showApp();
+  const displayName = state.profile.display_name || user.user_metadata?.full_name || user.email;
+  $('userName').textContent = displayName; $('userRole').textContent = isAdmin() ? 'ADMINISTRADOR' : 'INTEGRANTE';
+  const initial = displayName?.trim()?.[0]?.toUpperCase() || 'P'; $('userAvatar').textContent = initial; $('topAvatar').textContent = initial;
+  if (isAdmin()) addAdminNav(); else removeAdminNav();
+  await refreshData(); navigate('home');
+}
+function addAdminNav() {
+  if ($('adminNav')) return;
+  const btn = document.createElement('button'); btn.id = 'adminNav'; btn.className = 'nav-item'; btn.dataset.view = 'admin'; btn.innerHTML = '<span>⚙</span> Painel administrativo';
+  btn.addEventListener('click', () => navigate('admin')); document.querySelector('.main-nav').append(btn);
+}
+function removeAdminNav() { $('adminNav')?.remove(); }
+
+async function refreshData() {
+  const [{ data: playlists, error: pErr }, { data: tracks, error: tErr }] = await Promise.all([
+    state.supabase.from('playlists').select('*').order('created_at', { ascending:false }),
+    state.supabase.from('tracks').select('*').order('created_at', { ascending:false })
+  ]);
+  if (pErr || tErr) { notify('Erro ao carregar a biblioteca. Confira as políticas SQL.'); console.error(pErr || tErr); return; }
+  state.playlists = playlists || []; state.tracks = tracks || [];
+  renderAll();
+}
+function renderAll() { renderSidebar(); renderHome(); renderLibrary(); renderUploadPlaylistOptions(); if (isAdmin()) { renderAdminTracks(); loadMembers(); } }
+function renderSidebar() {
+  $('sidebarPlaylists').innerHTML = state.playlists.length ? state.playlists.map(p => `<button class="sidebar-playlist" data-playlist="${p.id}">${safeText(p.name)}</button>`).join('') : '<p class="sidebar-empty">Nenhuma playlist criada ainda.</p>';
+  $('sidebarPlaylists').querySelectorAll('[data-playlist]').forEach(b => b.addEventListener('click', () => openPlaylist(b.dataset.playlist)));
+}
+function renderHome() {
+  const featured = state.playlists.slice(0,4);
+  $('featuredPlaylists').innerHTML = featured.length ? featured.map(p => `<article class="playlist-card" data-open-playlist="${p.id}">${coverMarkup(p)}<h3>${safeText(p.name)}</h3><p>${safeText(p.category || 'Playlist')} · ${state.tracks.filter(t=>t.playlist_id===p.id).length} faixas</p></article>`).join('') : '<p class="empty-state">Ainda não há playlists. O administrador pode criar a primeira pelo painel.</p>';
+  $('featuredPlaylists').querySelectorAll('[data-open-playlist]').forEach(c => c.addEventListener('click', () => openPlaylist(c.dataset.openPlaylist)));
+  const recent = state.tracks.slice(0,5); $('recentTracks').innerHTML = recent.length ? recent.map((t,i) => trackRow(t,i,false)).join('') : '<p class="empty-state">As músicas adicionadas pela banda aparecerão aqui.</p>';
+  bindTrackRows($('recentTracks'), recent);
+}
+function renderLibrary() {
+  const term = ($('searchInput')?.value || '').trim().toLowerCase();
+  const filtered = state.playlists.filter(p => `${p.name} ${p.description||''} ${p.category||''}`.toLowerCase().includes(term) || state.tracks.some(t=>t.playlist_id===p.id && `${t.title} ${t.artist||''}`.toLowerCase().includes(term)));
+  $('libraryCount').textContent = `${filtered.length} PLAYLISTS`;
+  $('libraryPlaylists').innerHTML = filtered.length ? filtered.map(p => `<article class="playlist-card" data-open-playlist="${p.id}">${coverMarkup(p)}<h3>${safeText(p.name)}</h3><p>${safeText(p.category || 'Playlist')} · ${state.tracks.filter(t=>t.playlist_id===p.id).length} faixas</p></article>`).join('') : '<p class="empty-state">Nenhum resultado encontrado.</p>';
+  $('libraryPlaylists').querySelectorAll('[data-open-playlist]').forEach(c => c.addEventListener('click', () => openPlaylist(c.dataset.openPlaylist)));
+}
+function trackRow(track, index, withDate = true) {
+  return `<div class="track-row"><span class="track-number">${String(index+1).padStart(2,'0')}</span><div class="track-title"><strong>${safeText(track.title)}</strong><small>${safeText(track.artist || 'PACHA')}</small></div><span class="track-date">${withDate ? formatDate(track.created_at) : ''}</span><span class="track-duration">${track.duration_seconds ? formatTime(track.duration_seconds) : 'MP3'}</span><button class="download-track" data-download="${track.id}" title="Baixar">↓</button></div>`;
+}
+function bindTrackRows(container, tracks) {
+  container.querySelectorAll('.track-row').forEach((row,i) => { row.querySelector('.track-title').addEventListener('click', () => playTrack(tracks,i,container)); row.querySelector('.download-track').addEventListener('click', e => { e.stopPropagation(); downloadTrack(tracks[i]); }); row.style.cursor = 'pointer'; });
+}
+async function openPlaylist(id) {
+  const playlist = state.playlists.find(p=>p.id===id); if (!playlist) return;
+  const tracks = state.tracks.filter(t=>t.playlist_id===id);
+  $('playlistHeader').innerHTML = `${coverMarkup(playlist,true)}<div><p class="eyebrow">${safeText(playlist.category || 'PACHA COLLECTION')}</p><h1>${safeText(playlist.name)}</h1><p>${safeText(playlist.description || 'Uma coleção musical da PACHA')} · ${tracks.length} faixas</p></div>`;
+  $('playlistTracks').innerHTML = tracks.length ? tracks.map((t,i)=>trackRow(t,i,true)).join('') : '<p class="empty-state">Esta playlist ainda não tem músicas.</p>';
+  bindTrackRows($('playlistTracks'),tracks); state.queue = tracks; navigate('playlist');
+}
+function navigate(view) {
+  state.currentView = view;
+  document.querySelectorAll('.content-view').forEach(el=>el.classList.add('hidden'));
+  const target = view === 'playlist' ? 'playlistView' : `${view}View`; $(target)?.classList.remove('hidden');
+  document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===view || (view==='playlist' && b.dataset.view==='library')));
+  $('breadcrumbTitle').textContent = ({home:'INÍCIO',library:'BIBLIOTECA',playlist:'PLAYLIST',admin:'ADMINISTRAÇÃO'})[view] || 'INÍCIO';
+  $('sidebar').classList.remove('open'); window.scrollTo({top:0,behavior:'smooth'});
+}
+
+async function getSignedUrl(track, download = false) {
+  const { data, error } = await state.supabase.storage.from(BUCKET).createSignedUrl(track.storage_path, 60*60, download ? { download: `${track.title}.mp3` } : undefined);
+  if (error) throw error; return data.signedUrl;
+}
+async function playTrack(tracks, index, container) {
+  state.queue = tracks; state.queueIndex = index; const track = tracks[index];
+  try {
+    const url = await getSignedUrl(track); audio.src = url; await audio.play(); state.currentTrack = track;
+    $('playerTitle').textContent = track.title; $('playerArtist').textContent = track.artist || 'PACHA'; $('playButton').textContent = 'Ⅱ'; $('playerArtwork').textContent = 'P.';
+  } catch (error) { notify(`Não foi possível reproduzir: ${error.message}`); }
+}
+async function playQueueIndex(index) { if (index < 0 || index >= state.queue.length) return; await playTrack(state.queue,index); }
+async function togglePlayback() { if (!audio.src) { if (state.tracks.length) await playTrack(state.tracks,0); return; } if (audio.paused) { await audio.play(); $('playButton').textContent='Ⅱ'; } else { audio.pause(); $('playButton').textContent='▶'; } }
+async function downloadTrack(track) { try { const url = await getSignedUrl(track,true); const a = document.createElement('a'); a.href=url; a.rel='noopener'; a.click(); } catch(error) { notify(`Falha no download: ${error.message}`); } }
+async function downloadCurrent() { if (state.currentTrack) await downloadTrack(state.currentTrack); else notify('Escolha uma música primeiro.'); }
+audio.addEventListener('timeupdate',()=>{ $('currentTime').textContent=formatTime(audio.currentTime); $('totalTime').textContent=formatTime(audio.duration); $('seekBar').value=audio.duration ? audio.currentTime/audio.duration*100 : 0; });
+audio.addEventListener('ended',()=>playQueueIndex(state.queueIndex+1));
+audio.addEventListener('play',()=>$('playButton').textContent='Ⅱ'); audio.addEventListener('pause',()=>$('playButton').textContent='▶');
+
+async function createPlaylist(event) {
+  event.preventDefault(); setMessage('playlistFormMessage','Criando...');
+  const payload = { name:$('playlistName').value.trim(), description:$('playlistDescription').value.trim(), category:$('playlistCategory').value, created_by:state.user.id };
+  const { error } = await state.supabase.from('playlists').insert(payload);
+  if (error) { setMessage('playlistFormMessage',error.message); return; }
+  $('playlistForm').reset(); setMessage('playlistFormMessage','Playlist criada com sucesso.',true); await refreshData(); notify('Playlist criada.');
+}
+function renderUploadPlaylistOptions() { $('uploadPlaylist').innerHTML = '<option value="">Selecione uma playlist</option>' + state.playlists.map(p=>`<option value="${p.id}">${safeText(p.name)}</option>`).join(''); }
+async function uploadTrack(event) {
+  event.preventDefault(); const file = $('audioFile').files[0];
+  if (!file) return setMessage('uploadMessage','Escolha um arquivo de áudio.');
+  if (!file.type.startsWith('audio/') && !file.name.toLowerCase().endsWith('.mp3')) return setMessage('uploadMessage','Envie um arquivo de áudio/MP3.');
+  if (file.size > 50*1024*1024) return setMessage('uploadMessage','O arquivo ultrapassa o limite de 50 MB do plano gratuito.');
+  const playlistId = $('uploadPlaylist').value; if (!playlistId) return setMessage('uploadMessage','Selecione uma playlist.');
+  const title = $('trackTitle').value.trim(); const artist = $('trackArtist').value.trim() || 'PACHA';
+  const safeName = file.name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9._-]/g,'_');
+  const path = `tracks/${crypto.randomUUID()}/${safeName}`;
+  $('uploadProgress').classList.remove('hidden'); $('uploadProgressBar').style.width='15%'; $('uploadProgressText').textContent='Enviando arquivo...'; setMessage('uploadMessage','');
+  const { error: uploadError } = await state.supabase.storage.from(BUCKET).upload(path,file,{contentType:file.type || 'audio/mpeg',upsert:false});
+  if (uploadError) { $('uploadProgress').classList.add('hidden'); return setMessage('uploadMessage',uploadError.message); }
+  $('uploadProgressBar').style.width='80%'; $('uploadProgressText').textContent='Salvando informações...';
+  const { error: dbError } = await state.supabase.from('tracks').insert({playlist_id:playlistId,title,artist,storage_path:path,file_size:file.size,created_by:state.user.id});
+  if (dbError) { await state.supabase.storage.from(BUCKET).remove([path]); $('uploadProgress').classList.add('hidden'); return setMessage('uploadMessage',dbError.message); }
+  $('uploadProgressBar').style.width='100%'; $('uploadProgressText').textContent='Concluído!'; $('uploadForm').reset(); $('fileName').textContent='Nenhum arquivo selecionado'; setMessage('uploadMessage','Música adicionada à biblioteca.',true); await refreshData(); notify('Upload concluído.'); setTimeout(()=>$('uploadProgress').classList.add('hidden'),1800);
+}
+function renderAdminTracks() {
+  $('adminTrackList').innerHTML = state.tracks.length ? state.tracks.map(t=>`<div class="admin-track-item"><div><strong>${safeText(t.title)}</strong><small>${safeText(state.playlists.find(p=>p.id===t.playlist_id)?.name || 'Playlist removida')} · ${safeText(t.artist||'PACHA')}</small></div><div class="admin-actions"><button class="small-action" data-edit-track="${t.id}">Editar</button><button class="small-action danger" data-delete-track="${t.id}">Excluir</button></div></div>`).join('') : '<p class="muted">Nenhuma faixa cadastrada.</p>';
+  $('adminTrackList').querySelectorAll('[data-delete-track]').forEach(b=>b.addEventListener('click',()=>deleteTrack(b.dataset.deleteTrack)));
+  $('adminTrackList').querySelectorAll('[data-edit-track]').forEach(b=>b.addEventListener('click',()=>editTrack(b.dataset.editTrack)));
+}
+async function deleteTrack(id) {
+  const track=state.tracks.find(t=>t.id===id); if(!track || !confirm(`Excluir “${track.title}”? Esta ação não pode ser desfeita.`)) return;
+  const {error:storageError}=await state.supabase.storage.from(BUCKET).remove([track.storage_path]); if(storageError) return notify(storageError.message);
+  const {error}=await state.supabase.from('tracks').delete().eq('id',id); if(error) return notify(error.message); await refreshData(); notify('Faixa excluída.');
+}
+async function editTrack(id) {
+  const track=state.tracks.find(t=>t.id===id); if(!track) return;
+  const title=prompt('Nome da faixa:',track.title); if(title===null) return; const artist=prompt('Artista / versão:',track.artist||'PACHA'); if(artist===null) return;
+  const {error}=await state.supabase.from('tracks').update({title:title.trim(),artist:artist.trim()}).eq('id',id); if(error) notify(error.message); else {await refreshData();notify('Faixa atualizada.');}
+}
+function switchAdminTab(tab) {
+  document.querySelectorAll('.admin-tab').forEach(b=>b.classList.toggle('active',b.dataset.adminTab===tab));
+  $('adminUploadPanel').classList.toggle('hidden',tab!=='upload'); $('adminMembersPanel').classList.toggle('hidden',tab!=='members');
+}
+async function loadMembers() {
+  const {data,error}=await state.supabase.from('profiles').select('*').order('created_at',{ascending:false});
+  if(error) { $('membersList').innerHTML='<p class="muted">Não foi possível carregar integrantes.</p>'; return; }
+  const pending=data.filter(p=>p.status==='pending').length; $('pendingCount').textContent=pending;
+  $('membersList').innerHTML=data.length?data.map(p=>`<div class="member-item"><div><strong>${safeText(p.display_name||p.email)}</strong><small>${safeText(p.email)} · ${safeText(p.role)} · ${safeText(p.status)}</small></div><div class="admin-actions">${p.role==='admin'?'':p.status!=='approved'?`<button class="small-action approve" data-member-action="approve" data-member-id="${p.id}">Aprovar</button>`:''}${p.role!=='admin'?`<button class="small-action danger" data-member-action="${p.status==='blocked'?'approve':'block'}" data-member-id="${p.id}">${p.status==='blocked'?'Liberar':'Bloquear'}</button>`:''}</div></div>`).join(''):'<p class="muted">Nenhum integrante cadastrado.</p>';
+  $('membersList').querySelectorAll('[data-member-action]').forEach(b=>b.addEventListener('click',()=>changeMemberStatus(b.dataset.memberId,b.dataset.memberAction)));
+}
+async function changeMemberStatus(id,action) {
+  const status=action==='approve'?'approved':'blocked'; const {error}=await state.supabase.from('profiles').update({status}).eq('id',id);
+  if(error) notify(error.message); else {await loadMembers();notify(status==='approved'?'Integrante aprovado.':'Acesso bloqueado.');}
+}
+
+init().catch(error=>{console.error(error);$('loginError').textContent='Erro ao iniciar o site. Confira as configurações.';});
