@@ -117,7 +117,7 @@ async function refreshData() {
   state.playlists = playlists || []; state.tracks = tracks || [];
   renderAll();
 }
-function renderAll() { if (state.currentTrack) updatePlayerArtwork(state.tracks.find(t => t.id === state.currentTrack.id) || state.currentTrack); renderSidebar(); renderHome(); renderLibrary(); renderUploadPlaylistOptions(); if (isAdmin()) { renderAdminPlaylists(); renderAdminTracks(); loadMembers(); } }
+function renderAll() { syncDownloadButton(); if (state.currentTrack) updatePlayerArtwork(state.tracks.find(t => t.id === state.currentTrack.id) || state.currentTrack); renderSidebar(); renderHome(); renderLibrary(); renderUploadPlaylistOptions(); if (isAdmin()) { renderAdminPlaylists(); renderAdminTracks(); loadMembers(); } }
 function renderSidebar() {
   $('sidebarPlaylists').innerHTML = state.playlists.length ? state.playlists.map(p => `<button class="sidebar-playlist" data-playlist="${p.id}">${safeText(p.name)}</button>`).join('') : '<p class="sidebar-empty">Nenhuma playlist criada ainda.</p>';
   $('sidebarPlaylists').querySelectorAll('[data-playlist]').forEach(b => b.addEventListener('click', () => openPlaylist(b.dataset.playlist)));
@@ -136,11 +136,18 @@ function renderLibrary() {
   $('libraryPlaylists').innerHTML = filtered.length ? filtered.map(p => `<article class="playlist-card" data-open-playlist="${p.id}">${coverMarkup(p)}<h3>${safeText(p.name)}</h3><p>${safeText(p.category || 'Playlist')} · ${state.tracks.filter(t=>t.playlist_id===p.id).length} faixas</p></article>`).join('') : '<p class="empty-state">Nenhum resultado encontrado.</p>';
   $('libraryPlaylists').querySelectorAll('[data-open-playlist]').forEach(c => c.addEventListener('click', () => openPlaylist(c.dataset.openPlaylist)));
 }
+function canDownload(track) {
+  if (!track) return false;
+  if (isAdmin()) return true;
+  const p = state.playlists.find(x => x.id === track.playlist_id);
+  return state.profile?.status === 'approved' && !!p && (p.download_level === 'general' || (p.download_level === 'restricted' && (p.download_users || []).includes(state.user?.id)));
+}
+function syncDownloadButton(){ $('downloadButton').hidden = !canDownload(state.currentTrack); $('downloadButton').style.display = canDownload(state.currentTrack) ? '' : 'none'; }
 function trackRow(track, index, withDate = true) {
-  return `<div class="track-row"><span class="track-number">${String(index+1).padStart(2,'0')}</span><div class="track-title"><strong>${safeText(track.title)}</strong><small>${safeText(track.artist || 'PACHA')}</small></div><span class="track-date">${withDate ? formatDate(track.created_at) : ''}</span><span class="track-duration">${track.duration_seconds ? formatTime(track.duration_seconds) : 'MP3'}</span><button class="download-track" data-download="${track.id}" title="Baixar">↓</button></div>`;
+  return `<div class="track-row"><span class="track-number">${String(index+1).padStart(2,'0')}</span><div class="track-title"><strong>${safeText(track.title)}</strong><small>${safeText(track.artist || 'PACHA')}</small></div><span class="track-date">${withDate ? formatDate(track.created_at) : ''}</span><span class="track-duration">${track.duration_seconds ? formatTime(track.duration_seconds) : 'MP3'}</span>${canDownload(track) ? `<button class="download-track" data-download="${track.id}" title="Baixar">↓</button>` : `<span class="download-track" title="Somente reprodução">🔒</span>`}</div>`;
 }
 function bindTrackRows(container, tracks) {
-  container.querySelectorAll('.track-row').forEach((row,i) => { row.querySelector('.track-title').addEventListener('click', () => playTrack(tracks,i,container)); row.querySelector('.download-track').addEventListener('click', e => { e.stopPropagation(); downloadTrack(tracks[i]); }); row.style.cursor = 'pointer'; });
+  container.querySelectorAll('.track-row').forEach((row,i) => { row.querySelector('.track-title').addEventListener('click', () => playTrack(tracks,i,container)); row.querySelector('button.download-track')?.addEventListener('click', e => { e.stopPropagation(); downloadTrack(tracks[i]); }); row.style.cursor = 'pointer'; });
 }
 async function openPlaylist(id) {
   const playlist = state.playlists.find(p=>p.id===id); if (!playlist) return;
@@ -181,13 +188,13 @@ function updatePlayerArtwork(track) {
 async function playTrack(tracks, index, container) {
   state.queue = tracks; state.queueIndex = index; const track = tracks[index];
   try {
-    const url = await getSignedUrl(track); audio.src = url; await audio.play(); state.currentTrack = track;
+    const url = await getSignedUrl(track); audio.src = url; await audio.play(); state.currentTrack = track; syncDownloadButton();
     $('playerTitle').textContent = track.title; $('playerArtist').textContent = track.artist || 'PACHA'; $('playButton').textContent = 'Ⅱ'; updatePlayerArtwork(track);
   } catch (error) { notify(`Não foi possível reproduzir: ${error.message}`); }
 }
 async function playQueueIndex(index) { if (index < 0 || index >= state.queue.length) return; await playTrack(state.queue,index); }
 async function togglePlayback() { if (!audio.src) { if (state.tracks.length) await playTrack(state.tracks,0); return; } if (audio.paused) { await audio.play(); $('playButton').textContent='Ⅱ'; } else { audio.pause(); $('playButton').textContent='▶'; } }
-async function downloadTrack(track) { try { const url = await getSignedUrl(track,true); const a = document.createElement('a'); a.href=url; a.rel='noopener'; a.click(); } catch(error) { notify(`Falha no download: ${error.message}`); } }
+async function downloadTrack(track) { try { const {data,error}=await state.supabase.rpc("can_download_album",{album:track.playlist_id}); if(error || data !== true) throw new Error("Download não autorizado."); const url = await getSignedUrl(track,true); const a = document.createElement('a'); a.href=url; a.rel='noopener'; a.click(); } catch(error) { notify(`Falha no download: ${error.message}`); } }
 async function downloadCurrent() { if (state.currentTrack) await downloadTrack(state.currentTrack); else notify('Escolha uma música primeiro.'); }
 audio.addEventListener('timeupdate',()=>{ $('currentTime').textContent=formatTime(audio.currentTime); $('totalTime').textContent=formatTime(audio.duration); $('seekBar').value=audio.duration ? audio.currentTime/audio.duration*100 : 0; });
 audio.addEventListener('ended',()=>playQueueIndex(state.queueIndex+1));
@@ -253,7 +260,7 @@ function openEdit(kind,id){
   $('removeCoverLabel').classList.toggle('hidden',!playlist);
   for(const k of ['Artist','Playlist','Order']) $('edit'+k+'Label').classList.toggle('hidden',playlist);
   $('editCategory').innerHTML=$('playlistCategory').innerHTML; $('editCategory').value=p.category||'Outros'; $('editDescription').value=p.description||'';
-  $('editPlaylist').innerHTML=state.playlists.map(x=>`<option value="${x.id}">${safeText(x.name)}</option>`).join(''); $('editPlaylist').value=p.playlist_id||''; $('editArtist').value=p.artist||''; $('editOrder').value=p.sort_order??''; setMessage('editMessage',''); $('albumAccess').classList.toggle('hidden',!playlist); if(playlist) accessEditor('albumAccess',p); $('editDialog').showModal();
+  $('editPlaylist').innerHTML=state.playlists.map(x=>`<option value="${x.id}">${safeText(x.name)}</option>`).join(''); $('editPlaylist').value=p.playlist_id||''; $('editArtist').value=p.artist||''; $('editOrder').value=p.sort_order??''; setMessage('editMessage',''); $('albumAccess').classList.toggle('hidden',!playlist); $('downloadAccess').classList.toggle('hidden',!playlist); if(playlist) { accessEditor('albumAccess',p); accessEditor('downloadAccess',{access_level:p.download_level||'private',allowed_users:p.download_users||[]}); } $('editDialog').showModal();
 }
 async function coverData(file){
   if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10*1024*1024) throw new Error('Escolha JPG, PNG ou WebP de até 10 MB.');
@@ -261,7 +268,7 @@ async function coverData(file){
 }
 async function saveEdit(e){
   e.preventDefault(); if(!editing||!isAdmin())return; const {kind,id}=editing; const name=$('editName').value.trim(); if(!name)return setMessage('editMessage','Informe um nome.'); $('saveEdit').disabled=true; $('cancelEdit').disabled=true;
-  try {let payload; if(kind==='playlist'){payload={name,description:$('editDescription').value.trim(),category:$('editCategory').value,...readAccess('albumAccess')}; const file=$('editCover').files[0]; if(file)payload.cover_data=await coverData(file); else if($('removeCover').checked)payload.cover_data=null;} else {payload={title:name,artist:$('editArtist').value.trim()||'PACHA',playlist_id:$('editPlaylist').value,sort_order:$('editOrder').value===''?null:Number($('editOrder').value)};}
+  try {let payload; if(kind==='playlist'){payload={name,description:$('editDescription').value.trim(),category:$('editCategory').value,...readAccess('albumAccess'),download_level:readAccess('downloadAccess').access_level,download_users:readAccess('downloadAccess').allowed_users}; const file=$('editCover').files[0]; if(file)payload.cover_data=await coverData(file); else if($('removeCover').checked)payload.cover_data=null;} else {payload={title:name,artist:$('editArtist').value.trim()||'PACHA',playlist_id:$('editPlaylist').value,sort_order:$('editOrder').value===''?null:Number($('editOrder').value)};}
   const {data,error}=await state.supabase.from(kind==='playlist'?'playlists':'tracks').update(payload).eq('id',id).select('id'); if(error)throw error; if(!data.length)throw new Error('Alteração não autorizada.'); $('editDialog').close(); await refreshData(); notify('Alterações salvas.');} catch(err){setMessage('editMessage',err.message);} finally{$('saveEdit').disabled=false;$('cancelEdit').disabled=false;}
 }
 function switchAdminTab(tab) {
@@ -285,7 +292,7 @@ $('eventForm').addEventListener('submit',saveEvent); $('eventReset').onclick=res
 
 function accessName(v){return ({general:'Geral',restricted:'Restrito',private:'Privado'})[v]||'Geral';}
 function accessEditor(id,item={}){
- const el=$(id); el.innerHTML=`<label>Acesso<select><option value="general">Geral — integrantes aprovados</option><option value="restricted">Restrito — selecionados</option><option value="private">Privado — administrador</option></select></label><div class="access-members"></div>`;
+ const el=$(id); el.innerHTML=`<label>${id==='downloadAccess'?'Permissão de download':'Permissão de reprodução / acesso'}<select><option value="general">Geral — integrantes aprovados</option><option value="restricted">Restrito — selecionados</option><option value="private">Privado — administrador</option></select></label><div class="access-members"></div>`;
  const select=el.querySelector('select'), list=el.querySelector('.access-members'); select.value=item.access_level||'general';
  const chosen=new Set(item.allowed_users||[]);
  const draw=members=>{list.innerHTML=members.filter(m=>m.role!=='admin'&&(m.status==='approved'||chosen.has(m.id))).map(m=>`<label><span><input type="checkbox" value="${m.id}" ${chosen.has(m.id)?'checked':''}> ${safeText(m.display_name||m.email)} (${safeText(m.status)})</span></label>`).join('')||'<p>Nenhum integrante aprovado.</p>';};
