@@ -99,7 +99,7 @@ async function loadUser(user) {
   $('userName').textContent = displayName; $('userRole').textContent = isAdmin() ? 'ADMINISTRADOR' : 'INTEGRANTE';
   const initial = displayName?.trim()?.[0]?.toUpperCase() || 'P'; $('userAvatar').textContent = initial; $('topAvatar').textContent = initial;
   if (isAdmin()) addAdminNav(); else removeAdminNav();
-  await refreshData(); navigate('home');
+  await refreshData(); await loadEvents(); navigate('home');
 }
 function addAdminNav() {
   if ($('adminNav')) return;
@@ -150,16 +150,16 @@ async function openPlaylist(id) {
   bindTrackRows($('playlistTracks'),tracks); navigate('playlist');
 }
 function navigate(view) {
-  state.currentView = view;
+  state.currentView = view; if(view==='agenda') loadEvents();
   document.querySelectorAll('.content-view').forEach(el=>el.classList.add('hidden'));
   const target = view === 'playlist' ? 'playlistView' : `${view}View`; $(target)?.classList.remove('hidden');
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===view || (view==='playlist' && b.dataset.view==='library')));
-  $('breadcrumbTitle').textContent = ({home:'INÍCIO',library:'BIBLIOTECA',playlist:'PLAYLIST',admin:'ADMINISTRAÇÃO'})[view] || 'INÍCIO';
+  $('breadcrumbTitle').textContent = ({home:'INÍCIO',library:'BIBLIOTECA',playlist:'PLAYLIST',admin:'ADMINISTRAÇÃO',agenda:'AGENDA'})[view] || 'INÍCIO';
   $('sidebar').classList.remove('open'); window.scrollTo({top:0,behavior:'smooth'});
 }
 
 async function getSignedUrl(track, download = false) {
-  const { data, error } = await state.supabase.storage.from(BUCKET).createSignedUrl(track.storage_path, 60*60, download ? { download: `${track.title}.mp3` } : undefined);
+  const { data, error } = await state.supabase.storage.from(BUCKET).createSignedUrl(track.storage_path, 300, download ? { download: `${track.title}.mp3` } : undefined);
   if (error) throw error; return data.signedUrl;
 }
 function updatePlayerArtwork(track) {
@@ -195,7 +195,7 @@ audio.addEventListener('play',()=>$('playButton').textContent='Ⅱ'); audio.addE
 
 async function createPlaylist(event) {
   event.preventDefault(); setMessage('playlistFormMessage','Criando...');
-  const payload = { name:$('playlistName').value.trim(), description:$('playlistDescription').value.trim(), category:$('playlistCategory').value, created_by:state.user.id };
+  const payload = { name:$('playlistName').value.trim(), description:$('playlistDescription').value.trim(), category:$('playlistCategory').value, created_by:state.user.id, access_level:'private' };
   const { error } = await state.supabase.from('playlists').insert(payload);
   if (error) { setMessage('playlistFormMessage',error.message); return; }
   $('playlistForm').reset(); setMessage('playlistFormMessage','Playlist criada com sucesso.',true); await refreshData(); notify('Playlist criada.');
@@ -232,7 +232,7 @@ function orderedTracks(id) {
   return state.tracks.filter(t=>t.playlist_id===id).sort((a,b)=>(a.sort_order ?? Infinity)-(b.sort_order ?? Infinity) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
 }
 function renderAdminPlaylists() {
-  const el=$('adminPlaylistList'); el.innerHTML=state.playlists.map(p=>`<div class="admin-track-item"><div><strong>${safeText(p.name)}</strong><small>${safeText(p.category)} · ${orderedTracks(p.id).length} faixas</small></div><div class="admin-actions"><button class="small-action" data-edit="${p.id}">Editar</button><button class="small-action danger" data-remove="${p.id}">Excluir</button></div></div>`).join('') || '<p class="muted">Nenhuma playlist.</p>';
+  const el=$('adminPlaylistList'); el.innerHTML=state.playlists.map(p=>`<div class="admin-track-item"><div><strong>${safeText(p.name)}</strong><small>${safeText(p.category)} · ${accessName(p.access_level)} · ${orderedTracks(p.id).length} faixas</small></div><div class="admin-actions"><button class="small-action" data-edit="${p.id}">Editar</button><button class="small-action danger" data-remove="${p.id}">Excluir</button></div></div>`).join('') || '<p class="muted">Nenhuma playlist.</p>';
   el.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openEdit('playlist',b.dataset.edit));
   el.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>deletePlaylist(b.dataset.remove,b));
 }
@@ -253,7 +253,7 @@ function openEdit(kind,id){
   $('removeCoverLabel').classList.toggle('hidden',!playlist);
   for(const k of ['Artist','Playlist','Order']) $('edit'+k+'Label').classList.toggle('hidden',playlist);
   $('editCategory').innerHTML=$('playlistCategory').innerHTML; $('editCategory').value=p.category||'Outros'; $('editDescription').value=p.description||'';
-  $('editPlaylist').innerHTML=state.playlists.map(x=>`<option value="${x.id}">${safeText(x.name)}</option>`).join(''); $('editPlaylist').value=p.playlist_id||''; $('editArtist').value=p.artist||''; $('editOrder').value=p.sort_order??''; setMessage('editMessage',''); $('editDialog').showModal();
+  $('editPlaylist').innerHTML=state.playlists.map(x=>`<option value="${x.id}">${safeText(x.name)}</option>`).join(''); $('editPlaylist').value=p.playlist_id||''; $('editArtist').value=p.artist||''; $('editOrder').value=p.sort_order??''; setMessage('editMessage',''); $('albumAccess').classList.toggle('hidden',!playlist); if(playlist) accessEditor('albumAccess',p); $('editDialog').showModal();
 }
 async function coverData(file){
   if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10*1024*1024) throw new Error('Escolha JPG, PNG ou WebP de até 10 MB.');
@@ -261,17 +261,17 @@ async function coverData(file){
 }
 async function saveEdit(e){
   e.preventDefault(); if(!editing||!isAdmin())return; const {kind,id}=editing; const name=$('editName').value.trim(); if(!name)return setMessage('editMessage','Informe um nome.'); $('saveEdit').disabled=true; $('cancelEdit').disabled=true;
-  try {let payload; if(kind==='playlist'){payload={name,description:$('editDescription').value.trim(),category:$('editCategory').value}; const file=$('editCover').files[0]; if(file)payload.cover_data=await coverData(file); else if($('removeCover').checked)payload.cover_data=null;} else {payload={title:name,artist:$('editArtist').value.trim()||'PACHA',playlist_id:$('editPlaylist').value,sort_order:$('editOrder').value===''?null:Number($('editOrder').value)};}
+  try {let payload; if(kind==='playlist'){payload={name,description:$('editDescription').value.trim(),category:$('editCategory').value,...readAccess('albumAccess')}; const file=$('editCover').files[0]; if(file)payload.cover_data=await coverData(file); else if($('removeCover').checked)payload.cover_data=null;} else {payload={title:name,artist:$('editArtist').value.trim()||'PACHA',playlist_id:$('editPlaylist').value,sort_order:$('editOrder').value===''?null:Number($('editOrder').value)};}
   const {data,error}=await state.supabase.from(kind==='playlist'?'playlists':'tracks').update(payload).eq('id',id).select('id'); if(error)throw error; if(!data.length)throw new Error('Alteração não autorizada.'); $('editDialog').close(); await refreshData(); notify('Alterações salvas.');} catch(err){setMessage('editMessage',err.message);} finally{$('saveEdit').disabled=false;$('cancelEdit').disabled=false;}
 }
 function switchAdminTab(tab) {
   document.querySelectorAll('.admin-tab').forEach(b=>b.classList.toggle('active',b.dataset.adminTab===tab));
-  $('adminUploadPanel').classList.toggle('hidden',tab!=='upload'); $('adminMembersPanel').classList.toggle('hidden',tab!=='members');
+  $('adminEventsPanel').classList.toggle('hidden',tab!=='events'); if(tab==='events') { loadEvents(); if(!eventEditing) resetEvent(); } $('adminUploadPanel').classList.toggle('hidden',tab!=='upload'); $('adminMembersPanel').classList.toggle('hidden',tab!=='members');
 }
 async function loadMembers() {
   const {data,error}=await state.supabase.from('profiles').select('*').order('created_at',{ascending:false});
   if(error) { $('membersList').innerHTML='<p class="muted">Não foi possível carregar integrantes.</p>'; return; }
-  const pending=data.filter(p=>p.status==='pending').length; $('pendingCount').textContent=pending;
+  state.members=data; const pending=data.filter(p=>p.status==='pending').length; $('pendingCount').textContent=pending;
   $('membersList').innerHTML=data.length?data.map(p=>`<div class="member-item"><div><strong>${safeText(p.display_name||p.email)}</strong><small>${safeText(p.email)} · ${safeText(p.role)} · ${safeText(p.status)}</small></div><div class="admin-actions">${p.role==='admin'?'':p.status!=='approved'?`<button class="small-action approve" data-member-action="approve" data-member-id="${p.id}">Aprovar</button>`:''}${p.role!=='admin'?`<button class="small-action danger" data-member-action="${p.status==='blocked'?'approve':'block'}" data-member-id="${p.id}">${p.status==='blocked'?'Liberar':'Bloquear'}</button>`:''}</div></div>`).join(''):'<p class="muted">Nenhum integrante cadastrado.</p>';
   $('membersList').querySelectorAll('[data-member-action]').forEach(b=>b.addEventListener('click',()=>changeMemberStatus(b.dataset.memberId,b.dataset.memberAction)));
 }
@@ -279,5 +279,26 @@ async function changeMemberStatus(id,action) {
   const status=action==='approve'?'approved':'blocked'; const {error}=await state.supabase.from('profiles').update({status}).eq('id',id);
   if(error) notify(error.message); else {await loadMembers();notify(status==='approved'?'Integrante aprovado.':'Acesso bloqueado.');}
 }
+
+$('eventForm').addEventListener('submit',saveEvent); $('eventReset').onclick=resetEvent;
+
+
+function accessName(v){return ({general:'Geral',restricted:'Restrito',private:'Privado'})[v]||'Geral';}
+function accessEditor(id,item={}){
+ const el=$(id); el.innerHTML=`<label>Acesso<select><option value="general">Geral — integrantes aprovados</option><option value="restricted">Restrito — selecionados</option><option value="private">Privado — administrador</option></select></label><div class="access-members"></div>`;
+ const select=el.querySelector('select'), list=el.querySelector('.access-members'); select.value=item.access_level||'general';
+ const chosen=new Set(item.allowed_users||[]);
+ const draw=members=>{list.innerHTML=members.filter(m=>m.role!=='admin'&&(m.status==='approved'||chosen.has(m.id))).map(m=>`<label><span><input type="checkbox" value="${m.id}" ${chosen.has(m.id)?'checked':''}> ${safeText(m.display_name||m.email)} (${safeText(m.status)})</span></label>`).join('')||'<p>Nenhum integrante aprovado.</p>';};
+ draw(state.members||[]); if(!state.members) state.supabase.from('profiles').select('*').then(({data,error})=>{if(!error&&el.contains(select))draw(data||[]);});
+ select.onchange=()=>list.classList.toggle('hidden',select.value!=='restricted'); select.onchange();
+}
+function readAccess(id){const el=$(id);return {access_level:el.querySelector('select').value,allowed_users:[...el.querySelectorAll('input:checked')].map(x=>x.value)};}
+let eventEditing=null;
+const eventFields={Title:'title',Venue:'venue',Arrival:'arrival',Soundcheck:'soundcheck',Duration:'duration',Description:'description',Links:'links',Status:'status'};
+function resetEvent(){eventEditing=null;$('eventForm').reset();$('eventPlaylist').innerHTML='<option value="">Sem repertório</option>'+state.playlists.map(p=>`<option value="${p.id}">${safeText(p.name)}</option>`).join('');accessEditor('eventAccess');$('eventMessage').textContent='';}
+function editEvent(e){resetEvent();eventEditing=e.id;for(const [k,v] of Object.entries(eventFields))$('event'+k).value=e[v]||'';$('eventDate').value=new Date(new Date(e.starts_at).getTime()-10800000).toISOString().slice(0,16);$('eventPlaylist').value=e.playlist_id||'';accessEditor('eventAccess',e);$('eventForm').scrollIntoView();}
+async function saveEvent(ev){ev.preventDefault();if(!isAdmin())return;const btn=ev.submitter; if(btn)btn.disabled=true;try{const payload={...readAccess('eventAccess'),starts_at:new Date($('eventDate').value+'-03:00').toISOString(),playlist_id:$('eventPlaylist').value||null};for(const [k,v] of Object.entries(eventFields))payload[v]=$('event'+k).value.trim();const file=$('eventFlyer').files[0];if(file)payload.flyer=await coverData(file);else if($('eventRemoveFlyer').checked)payload.flyer=null;const q=state.supabase.from('events');const {error}=await(eventEditing?q.update(payload).eq('id',eventEditing):q.insert(payload));if(error)throw error;resetEvent();await loadEvents();notify('Evento salvo.');}catch(e){$('eventMessage').textContent=e.message;}finally{if(btn)btn.disabled=false;}}
+async function loadEvents(){if(!state.user)return;const {data,error}=await state.supabase.from('events').select('*').order('starts_at');if(error){$('upcomingEvents').textContent='Não foi possível carregar a agenda: '+error.message;return;}const events=data||[];const status={pending:'Aguardando confirmação',confirmed:'Confirmado',cancelled:'Cancelado',done:'Realizado'};function card(e){const p=state.playlists.find(p=>p.id===e.playlist_id);const links=(e.links||'').split(/\n/).map(x=>x.trim()).filter(x=>/^https:\/\//i.test(x));return `<article class="admin-card event-card">${/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(e.flyer||'')?`<img class="event-flyer" src="${e.flyer}" alt="Flyer">`:''}<p class="eyebrow">${safeText(status[e.status])}</p><h3>${safeText(e.title)}</h3><p>${safeText(new Date(e.starts_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}))} · Brasília</p>${[['Local',e.venue],['Chegada',e.arrival],['Passagem de som',e.soundcheck],['Duração',e.duration],['Informações',e.description]].filter(x=>x[1]).map(x=>`<p><strong>${x[0]}:</strong> ${safeText(x[1])}</p>`).join('')}${links.map(x=>`<p><a href="${safeText(x)}" target="_blank" rel="noopener noreferrer">${safeText(x)}</a></p>`).join('')}${p?`<button class="small-action" data-event-playlist="${p.id}">Abrir repertório</button>`:''}</article>`;}
+ const past=e=>new Date(e.starts_at)<new Date()||['done','cancelled'].includes(e.status);$('upcomingEvents').innerHTML=events.filter(e=>!past(e)).map(card).join('')||'<p class="muted">Nenhuma apresentação prevista.</p>';$('pastEvents').innerHTML=events.filter(past).reverse().map(card).join('')||'<p class="muted">Nenhum evento anterior.</p>';document.querySelectorAll('[data-event-playlist]').forEach(b=>b.onclick=()=>openPlaylist(b.dataset.eventPlaylist));if(isAdmin()){$('adminEvents').innerHTML=events.map(e=>`<div class="admin-track-item"><div><strong>${safeText(e.title)}</strong><small>${safeText(status[e.status])} · ${accessName(e.access_level)}</small></div><div class="admin-actions"><button class="small-action" data-event-edit="${e.id}">Editar</button><button class="small-action danger" data-event-delete="${e.id}">Excluir</button></div></div>`).join('');$('adminEvents').querySelectorAll('[data-event-edit]').forEach(b=>b.onclick=()=>editEvent(events.find(e=>e.id===b.dataset.eventEdit)));$('adminEvents').querySelectorAll('[data-event-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('Excluir apresentação?'))return;const {error}=await state.supabase.from('events').delete().eq('id',b.dataset.eventDelete);if(error)notify(error.message);else{resetEvent();loadEvents();}});}}
 
 init().catch(error=>{console.error(error);$('loginError').textContent='Erro ao iniciar o site. Confira as configurações.';});
