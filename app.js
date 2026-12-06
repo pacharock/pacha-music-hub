@@ -158,11 +158,11 @@ async function openPlaylist(id) {
   bindTrackRows($('playlistTracks'),tracks); navigate('playlist');
 }
 function navigate(view) {
-  state.currentView = view; if(view==='agenda') loadEvents();
+  state.currentView = view; if(view==='agenda') loadEvents(); if(view==='bio') loadHubBio();
   document.querySelectorAll('.content-view').forEach(el=>el.classList.add('hidden'));
   const target = view === 'playlist' ? 'playlistView' : `${view}View`; $(target)?.classList.remove('hidden');
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===view || (view==='playlist' && b.dataset.view==='library')));
-  $('breadcrumbTitle').textContent = ({home:'INÍCIO',library:'BIBLIOTECA',playlist:'PLAYLIST',admin:'ADMINISTRAÇÃO',agenda:'AGENDA'})[view] || 'INÍCIO';
+  $('breadcrumbTitle').textContent = ({home:'INÍCIO',library:'BIBLIOTECA',playlist:'PLAYLIST',admin:'ADMINISTRAÇÃO',agenda:'AGENDA',bio:'SOBRE O PACHA'})[view] || 'INÍCIO';
   $('sidebar').classList.remove('open'); window.scrollTo({top:0,behavior:'smooth'});
 }
 
@@ -315,3 +315,7 @@ const bioKeys=['headline','bio','awards','timeline','projects','links'];
 async function loadBioEditor(){if(!isAdmin())return;bioDraft=null;const {data,error}=await state.supabase.from('artist_bio').select('content').eq('id',1).maybeSingle();if(error){$('bioMessage').textContent=error.message;return;}bioDraft={...defaultBio,...data?.content};for(const k of bioKeys)$('bio_'+k).value=bioDraft[k]||'';$('bioMessage').textContent='';}
 $('bioForm').addEventListener('submit',async e=>{e.preventDefault();if(!isAdmin()||!bioDraft)return;const btn=e.submitter;btn.disabled=true;try{const content={...bioDraft};for(const k of bioKeys)content[k]=$('bio_'+k).value.trim();if($('bioClearPhoto').checked)content.photo='';if($('bioPhoto').files[0])content.photo=await coverData($('bioPhoto').files[0]);content.gallery=$('bioClearGallery').checked?[]:[...(content.gallery||[])];for(const f of $('bioGallery').files)content.gallery.push(await coverData(f));if(content.gallery.length>12)throw new Error('Máximo de 12 fotos na galeria.');const {error}=await state.supabase.from('artist_bio').upsert({id:1,content});if(error)throw error;bioDraft=content;for(const k of ['bioPhoto','bioGallery'])$(k).value='';for(const k of ['bioClearPhoto','bioClearGallery'])$(k).checked=false;$('bioMessage').textContent='Biografia publicada.';}catch(err){$('bioMessage').textContent=err.message;}finally{btn.disabled=false;}});
 init().catch(error=>{console.error(error);$('loginError').textContent='Erro ao iniciar o site. Confira as configurações.';});
+
+const validBioImage=x=>typeof x==='string'&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(x);
+function renderHubBio(b){for(const k of ['headline','bio'])$(k).textContent=b[k]||'';$('portrait').src=validBioImage(b.photo)?b.photo:'pacha-banner.webp';for(const k of ['awards','timeline','projects','links']){$(k).replaceChildren();for(const line of String(b[k]||'').split('\n').filter(x=>x.trim())){const el=document.createElement(k==='awards'?'div':'li');const [name,url]=line.split('|').map(x=>x.trim());if(['projects','links'].includes(k)&&url&&/^https:\/\//i.test(url)){const a=document.createElement('a');a.href=url;a.textContent=name;a.target='_blank';a.rel='noopener noreferrer';el.append(a);}else el.textContent=line;$(k).append(el);}}$('linksSection').hidden=!$('links').children.length;$('gallery').replaceChildren();for(const src of (Array.isArray(b.gallery)?b.gallery:[]).filter(validBioImage)){const img=document.createElement('img');img.src=src;img.alt='Foto de Pacha';img.loading='lazy';$('gallery').append(img);}$('gallerySection').hidden=!$('gallery').children.length;}
+async function loadHubBio(){renderHubBio(defaultBio);try{const {data,error}=await state.supabase.from("artist_bio").select("content").eq("id",1).maybeSingle();if(error)throw error;if(data?.content)renderHubBio({...defaultBio,...data.content});}catch(e){console.warn("Biografia padrão",e);}}
