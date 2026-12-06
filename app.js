@@ -49,7 +49,21 @@ async function init() {
   $('downloadButton').addEventListener('click', downloadCurrent);
   audio.volume = .8;
   const { data: { session } } = await state.supabase.auth.getSession();
-  state.supabase.auth.onAuthStateChange((_event, sessionNow) => { if (sessionNow?.user) setTimeout(() => loadUser(sessionNow.user), 0); else showLogin(); });
+  state.supabase.auth.onAuthStateChange((event, sessionNow) => {
+    if (event === 'INITIAL_SESSION') return;
+    if (!sessionNow?.user) {
+      state.user = null; state.profile = null; showLogin(); return;
+    }
+    // Returning from the file picker can emit SIGNED_IN again.
+    // Do not rebuild the interface for the same active user.
+    if (state.user?.id === sessionNow.user.id) {
+      state.user = sessionNow.user;
+      return;
+    }
+    setTimeout(() => {
+      if (state.user?.id !== sessionNow.user.id) loadUser(sessionNow.user);
+    }, 0);
+  });
   if (session?.user) await loadUser(session.user); else showLogin();
 }
 
@@ -170,7 +184,7 @@ async function createPlaylist(event) {
   if (error) { setMessage('playlistFormMessage',error.message); return; }
   $('playlistForm').reset(); setMessage('playlistFormMessage','Playlist criada com sucesso.',true); await refreshData(); notify('Playlist criada.');
 }
-function renderUploadPlaylistOptions() { $('uploadPlaylist').innerHTML = '<option value="">Selecione uma playlist</option>' + state.playlists.map(p=>`<option value="${p.id}">${safeText(p.name)}</option>`).join(''); }
+function renderUploadPlaylistOptions() { const select = $('uploadPlaylist'); const previous = select.value; select.innerHTML = '<option value="">Selecione uma playlist</option>' + state.playlists.map(p=>`<option value="${p.id}">${safeText(p.name)}</option>`).join(''); if (state.playlists.some(p => p.id === previous)) select.value = previous; }
 async function uploadTrack(event) {
   event.preventDefault(); const file = $('audioFile').files[0];
   if (!file) return setMessage('uploadMessage','Escolha um arquivo de áudio.');
