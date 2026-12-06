@@ -117,7 +117,7 @@ async function refreshData() {
   state.playlists = playlists || []; state.tracks = tracks || [];
   renderAll();
 }
-function renderAll() { renderSidebar(); renderHome(); renderLibrary(); renderUploadPlaylistOptions(); if (isAdmin()) { renderAdminPlaylists(); renderAdminTracks(); loadMembers(); } }
+function renderAll() { if (state.currentTrack) updatePlayerArtwork(state.tracks.find(t => t.id === state.currentTrack.id) || state.currentTrack); renderSidebar(); renderHome(); renderLibrary(); renderUploadPlaylistOptions(); if (isAdmin()) { renderAdminPlaylists(); renderAdminTracks(); loadMembers(); } }
 function renderSidebar() {
   $('sidebarPlaylists').innerHTML = state.playlists.length ? state.playlists.map(p => `<button class="sidebar-playlist" data-playlist="${p.id}">${safeText(p.name)}</button>`).join('') : '<p class="sidebar-empty">Nenhuma playlist criada ainda.</p>';
   $('sidebarPlaylists').querySelectorAll('[data-playlist]').forEach(b => b.addEventListener('click', () => openPlaylist(b.dataset.playlist)));
@@ -162,11 +162,27 @@ async function getSignedUrl(track, download = false) {
   const { data, error } = await state.supabase.storage.from(BUCKET).createSignedUrl(track.storage_path, 60*60, download ? { download: `${track.title}.mp3` } : undefined);
   if (error) throw error; return data.signedUrl;
 }
+function updatePlayerArtwork(track) {
+  const artwork = $('playerArtwork');
+  const playlist = state.playlists.find(p => p.id === track.playlist_id);
+  const cover = playlist?.cover_data || '';
+  const hasCover = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(cover);
+  const img = document.createElement('img');
+  img.alt = hasCover ? `Capa de ${playlist.name}` : 'Logo PACHA';
+  Object.assign(img.style, {width:'100%', height:'100%', objectFit:hasCover?'cover':'contain', display:'block', minWidth:'0', minHeight:'0'});
+  img.addEventListener('error', () => {
+    if (hasCover && !img.dataset.fallback) { img.dataset.fallback = '1'; img.style.objectFit = 'contain'; img.alt = 'Logo PACHA'; img.src = './pacha-logo.png'; }
+    else if (artwork.contains(img)) artwork.textContent = 'P.';
+  });
+  artwork.style.overflow = 'hidden';
+  artwork.replaceChildren(img);
+  img.src = hasCover ? cover : './pacha-logo.png';
+}
 async function playTrack(tracks, index, container) {
   state.queue = tracks; state.queueIndex = index; const track = tracks[index];
   try {
     const url = await getSignedUrl(track); audio.src = url; await audio.play(); state.currentTrack = track;
-    $('playerTitle').textContent = track.title; $('playerArtist').textContent = track.artist || 'PACHA'; $('playButton').textContent = 'Ⅱ'; $('playerArtwork').textContent = 'P.';
+    $('playerTitle').textContent = track.title; $('playerArtist').textContent = track.artist || 'PACHA'; $('playButton').textContent = 'Ⅱ'; updatePlayerArtwork(track);
   } catch (error) { notify(`Não foi possível reproduzir: ${error.message}`); }
 }
 async function playQueueIndex(index) { if (index < 0 || index >= state.queue.length) return; await playTrack(state.queue,index); }
