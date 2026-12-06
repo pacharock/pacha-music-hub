@@ -9,15 +9,16 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" type="image/png" href="pacha-logo.png" />
+  <link rel="stylesheet" href="styles.css?v=2" />
 </head>
 <body>
   <div class="ambient ambient-one"></div><div class="ambient ambient-two"></div>
   <main id="loginScreen" class="login-screen">
     <div class="login-card">
-      <div class="brand-mark">P<span>.</span></div>
+      <img class="official-login-logo" src="pacha-logo.png" alt="Logo oficial PACHA" />
       <p class="eyebrow">PRIVATE MUSIC HUB</p>
-      <h1>PACHA</h1>
+      <h1 class="visually-hidden">PACHA</h1>
       <p class="login-copy">O som da banda. Em um só lugar.</p>
       <button id="loginButton" class="google-button"><span class="google-g">G</span> Entrar com Google</button>
       <p class="microcopy">Acesso exclusivo para integrantes aprovados.</p>
@@ -28,7 +29,7 @@
 
   <div id="appShell" class="app-shell hidden">
     <aside class="sidebar" id="sidebar">
-      <a class="wordmark" href="#home" aria-label="PACHA início">PACHA<span>.</span></a>
+      <a class="wordmark" href="#home" aria-label="PACHA início"><img src="pacha-logo.png" alt="PACHA" /></a>
       <div class="sidebar-label">MENU</div>
       <nav class="main-nav">
         <button class="nav-item active" data-view="home"><span>⌂</span> Início</button>
@@ -57,7 +58,7 @@
             <p>Repertório, ideias, versões e tudo que move a PACHA.</p>
             <button id="exploreButton" class="primary-button">EXPLORAR BIBLIOTECA <span>↘</span></button>
           </div>
-          <div class="hero-stamp">P<br><small>音</small></div>
+          <div class="hero-stamp official-hero-logo" aria-hidden="true"><img src="pacha-logo.png" alt="" /></div>
           <div class="hero-index">PCH / 001 — PRIVATE COLLECTION</div>
         </div>
         <div class="section-heading"><div><p class="eyebrow">ESCOLHIDO PARA VOCÊ</p><h2>PLAYLISTS EM DESTAQUE</h2></div><button class="text-button" data-view="library">VER BIBLIOTECA ↗</button></div>
