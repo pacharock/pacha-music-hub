@@ -1,0 +1,8 @@
+import {defaultBio} from './bio-default.js';
+const $=id=>document.getElementById(id);
+const validImage=x=>typeof x==='string'&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(x);
+function render(b){for(const k of ['headline','bio'])$(k).textContent=b[k]||'';if(validImage(b.photo))$('portrait').src=b.photo;for(const k of ['awards','timeline','projects','links']){$(k).replaceChildren();for(const line of String(b[k]||'').split('\n').filter(x=>x.trim())){const el=document.createElement(k==='awards'?'div':'li');const [name,url]=line.split('|').map(x=>x.trim());if(['projects','links'].includes(k)&&url&&/^https:\/\//i.test(url)){const a=document.createElement('a');a.href=url;a.textContent=name;a.target='_blank';a.rel='noopener noreferrer';el.append(a);}else el.textContent=line;$(k).append(el);}}$('linksSection').hidden=!$('links').children.length;$('gallery').replaceChildren();for(const src of (Array.isArray(b.gallery)?b.gallery:[]).filter(validImage)){const img=document.createElement('img');img.src=src;img.alt='Foto de Pacha';img.loading='lazy';$('gallery').append(img);}$('gallerySection').hidden=!$('gallery').children.length;}
+render(defaultBio);
+const SUPABASE_URL = 'https://hhomfrvryenqkciuncwj.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_eu3HHEprHisob5iueMFgUA_e__IT4AA';
+try{const {createClient}=await import('https://esm.sh/@supabase/supabase-js@2');const client=createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});const {data}=await client.from('artist_bio').select('content').eq('id',1).maybeSingle();if(data?.content)render({...defaultBio,...data.content});}catch(e){console.warn('Biografia padrão',e);}
