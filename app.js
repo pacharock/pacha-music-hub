@@ -20,7 +20,7 @@ function formatDate(value) { if (!value) return '—'; return new Date(value).to
 function formatTime(seconds) { if (!Number.isFinite(seconds)) return '0:00'; const m = Math.floor(seconds / 60); const s = Math.floor(seconds % 60); return `${m}:${String(s).padStart(2,'0')}`; }
 function isAdmin() { return state.profile?.role === 'admin' || state.user?.email?.toLowerCase() === ADMIN_EMAIL; }
 function setMessage(id, message, good = false) { const el = $(id); if (!el) return; el.textContent = message; el.style.color = good ? '#90d4a5' : '#d8787e'; }
-function coverMarkup(playlist, compact = false) { const categories = {'Lançamentos':'01 / NEW MUSIC','Ensaios':'02 / REHEARSAL','Repertório':'03 / SETLIST','Projetos':'04 / PROJECTS','Composições':'05 / WRITING','Outros':'06 / ARCHIVE'}; return `<div class="playlist-cover"><span class="cover-code">${safeText(categories[playlist.category] || 'PCH / COLLECTION')}</span>${compact ? '' : '<span class="cover-play">▶</span>'}</div>`; }
+function coverMarkup(playlist, compact = false) { const custom = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(playlist.cover_data || "") ? `<img class="custom-cover" src="${playlist.cover_data}" alt="">` : ""; const categories = {'Lançamentos':'01 / NEW MUSIC','Ensaios':'02 / REHEARSAL','Repertório':'03 / SETLIST','Projetos':'04 / PROJECTS','Composições':'05 / WRITING','Outros':'06 / ARCHIVE'}; return `<div class="playlist-cover">${custom}<span class="cover-code">${safeText(categories[playlist.category] || 'PCH / COLLECTION')}</span>${compact ? '' : '<span class="cover-play">▶</span>'}</div>`; }
 
 async function init() {
   if (SUPABASE_URL.startsWith('COLE_') || SUPABASE_ANON_KEY.startsWith('COLE_')) {
@@ -37,6 +37,7 @@ async function init() {
   $('topAvatar').addEventListener('click', () => navigate(isAdmin() ? 'admin' : 'library'));
   $('searchInput').addEventListener('input', renderLibrary);
   $('playlistForm').addEventListener('submit', createPlaylist);
+  $('editForm').addEventListener('submit', saveEdit); $('cancelEdit').addEventListener('click', () => $('editDialog').close());
   $('uploadForm').addEventListener('submit', uploadTrack);
   $('audioFile').addEventListener('change', () => $('fileName').textContent = $('audioFile').files[0]?.name || 'Nenhum arquivo selecionado');
   document.querySelectorAll('[data-admin-tab]').forEach(btn => btn.addEventListener('click', () => switchAdminTab(btn.dataset.adminTab)));
@@ -102,7 +103,7 @@ async function refreshData() {
   state.playlists = playlists || []; state.tracks = tracks || [];
   renderAll();
 }
-function renderAll() { renderSidebar(); renderHome(); renderLibrary(); renderUploadPlaylistOptions(); if (isAdmin()) { renderAdminTracks(); loadMembers(); } }
+function renderAll() { renderSidebar(); renderHome(); renderLibrary(); renderUploadPlaylistOptions(); if (isAdmin()) { renderAdminPlaylists(); renderAdminTracks(); loadMembers(); } }
 function renderSidebar() {
   $('sidebarPlaylists').innerHTML = state.playlists.length ? state.playlists.map(p => `<button class="sidebar-playlist" data-playlist="${p.id}">${safeText(p.name)}</button>`).join('') : '<p class="sidebar-empty">Nenhuma playlist criada ainda.</p>';
   $('sidebarPlaylists').querySelectorAll('[data-playlist]').forEach(b => b.addEventListener('click', () => openPlaylist(b.dataset.playlist)));
@@ -129,10 +130,10 @@ function bindTrackRows(container, tracks) {
 }
 async function openPlaylist(id) {
   const playlist = state.playlists.find(p=>p.id===id); if (!playlist) return;
-  const tracks = state.tracks.filter(t=>t.playlist_id===id);
+  const tracks = orderedTracks(id);
   $('playlistHeader').innerHTML = `${coverMarkup(playlist,true)}<div><p class="eyebrow">${safeText(playlist.category || 'PACHA COLLECTION')}</p><h1>${safeText(playlist.name)}</h1><p>${safeText(playlist.description || 'Uma coleção musical da PACHA')} · ${tracks.length} faixas</p></div>`;
   $('playlistTracks').innerHTML = tracks.length ? tracks.map((t,i)=>trackRow(t,i,true)).join('') : '<p class="empty-state">Esta playlist ainda não tem músicas.</p>';
-  bindTrackRows($('playlistTracks'),tracks); state.queue = tracks; navigate('playlist');
+  bindTrackRows($('playlistTracks'),tracks); navigate('playlist');
 }
 function navigate(view) {
   state.currentView = view;
@@ -188,7 +189,7 @@ async function uploadTrack(event) {
   $('uploadProgressBar').style.width='100%'; $('uploadProgressText').textContent='Concluído!'; $('uploadForm').reset(); $('fileName').textContent='Nenhum arquivo selecionado'; setMessage('uploadMessage','Música adicionada à biblioteca.',true); await refreshData(); notify('Upload concluído.'); setTimeout(()=>$('uploadProgress').classList.add('hidden'),1800);
 }
 function renderAdminTracks() {
-  $('adminTrackList').innerHTML = state.tracks.length ? state.tracks.map(t=>`<div class="admin-track-item"><div><strong>${safeText(t.title)}</strong><small>${safeText(state.playlists.find(p=>p.id===t.playlist_id)?.name || 'Playlist removida')} · ${safeText(t.artist||'PACHA')}</small></div><div class="admin-actions"><button class="small-action" data-edit-track="${t.id}">Editar</button><button class="small-action danger" data-delete-track="${t.id}">Excluir</button></div></div>`).join('') : '<p class="muted">Nenhuma faixa cadastrada.</p>';
+  $('adminTrackList').innerHTML = state.tracks.length ? state.tracks.map(t=>`<div class="admin-track-item"><div><strong>${safeText(t.title)}</strong><small>${safeText(state.playlists.find(p=>p.id===t.playlist_id)?.name || 'Playlist removida')} · ${safeText(t.artist||'PACHA')} · Ordem: ${t.sort_order ?? 'automática'}</small></div><div class="admin-actions"><button class="small-action" data-edit-track="${t.id}">Editar</button><button class="small-action danger" data-delete-track="${t.id}">Excluir</button></div></div>`).join('') : '<p class="muted">Nenhuma faixa cadastrada.</p>';
   $('adminTrackList').querySelectorAll('[data-delete-track]').forEach(b=>b.addEventListener('click',()=>deleteTrack(b.dataset.deleteTrack)));
   $('adminTrackList').querySelectorAll('[data-edit-track]').forEach(b=>b.addEventListener('click',()=>editTrack(b.dataset.editTrack)));
 }
@@ -197,10 +198,41 @@ async function deleteTrack(id) {
   const {error:storageError}=await state.supabase.storage.from(BUCKET).remove([track.storage_path]); if(storageError) return notify(storageError.message);
   const {error}=await state.supabase.from('tracks').delete().eq('id',id); if(error) return notify(error.message); await refreshData(); notify('Faixa excluída.');
 }
-async function editTrack(id) {
-  const track=state.tracks.find(t=>t.id===id); if(!track) return;
-  const title=prompt('Nome da faixa:',track.title); if(title===null) return; const artist=prompt('Artista / versão:',track.artist||'PACHA'); if(artist===null) return;
-  const {error}=await state.supabase.from('tracks').update({title:title.trim(),artist:artist.trim()}).eq('id',id); if(error) notify(error.message); else {await refreshData();notify('Faixa atualizada.');}
+function orderedTracks(id) {
+  return state.tracks.filter(t=>t.playlist_id===id).sort((a,b)=>(a.sort_order ?? Infinity)-(b.sort_order ?? Infinity) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+}
+function renderAdminPlaylists() {
+  const el=$('adminPlaylistList'); el.innerHTML=state.playlists.map(p=>`<div class="admin-track-item"><div><strong>${safeText(p.name)}</strong><small>${safeText(p.category)} · ${orderedTracks(p.id).length} faixas</small></div><div class="admin-actions"><button class="small-action" data-edit="${p.id}">Editar</button><button class="small-action danger" data-remove="${p.id}">Excluir</button></div></div>`).join('') || '<p class="muted">Nenhuma playlist.</p>';
+  el.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openEdit('playlist',b.dataset.edit));
+  el.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>deletePlaylist(b.dataset.remove,b));
+}
+async function deletePlaylist(id,button) {
+  if(!isAdmin()) return;
+  const p=state.playlists.find(p=>p.id===id); if(!p) return;
+  if(orderedTracks(id).length) return notify('Mova ou exclua as faixas antes de excluir a playlist.');
+  if(!confirm(`Excluir a playlist “${p.name}”?`)) return;
+  button.disabled=true;
+  try { const {data,error}=await state.supabase.from('playlists').delete().eq('id',id).select('id'); if(error) throw error; if(!data.length) throw new Error('Exclusão não autorizada ou playlist inexistente.'); await refreshData(); notify('Playlist excluída.'); } catch(e){notify(e.message);} finally {button.disabled=false;}
+}
+let editing=null;
+function editTrack(id){openEdit('track',id);}
+function openEdit(kind,id){
+  if(!isAdmin()) return; const p=(kind==='playlist'?state.playlists:state.tracks).find(x=>x.id===id); if(!p)return;
+  editing={kind,id}; const playlist=kind==='playlist'; $('editForm').reset(); $('editHeading').textContent=playlist?'Editar playlist':'Editar música'; $('editName').value=playlist?p.name:p.title; $('editName').maxLength=playlist?70:100;
+  for(const k of ['Description','Category','Cover']) $('edit'+k+'Label').classList.toggle('hidden',!playlist);
+  $('removeCoverLabel').classList.toggle('hidden',!playlist);
+  for(const k of ['Artist','Playlist','Order']) $('edit'+k+'Label').classList.toggle('hidden',playlist);
+  $('editCategory').innerHTML=$('playlistCategory').innerHTML; $('editCategory').value=p.category||'Outros'; $('editDescription').value=p.description||'';
+  $('editPlaylist').innerHTML=state.playlists.map(x=>`<option value="${x.id}">${safeText(x.name)}</option>`).join(''); $('editPlaylist').value=p.playlist_id||''; $('editArtist').value=p.artist||''; $('editOrder').value=p.sort_order??''; setMessage('editMessage',''); $('editDialog').showModal();
+}
+async function coverData(file){
+  if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10*1024*1024) throw new Error('Escolha JPG, PNG ou WebP de até 10 MB.');
+  const img=await createImageBitmap(file); const c=document.createElement('canvas'); c.width=c.height=320; const side=Math.min(img.width,img.height); c.getContext('2d').drawImage(img,(img.width-side)/2,(img.height-side)/2,side,side,0,0,320,320); img.close(); return c.toDataURL('image/jpeg',.75);
+}
+async function saveEdit(e){
+  e.preventDefault(); if(!editing||!isAdmin())return; const {kind,id}=editing; const name=$('editName').value.trim(); if(!name)return setMessage('editMessage','Informe um nome.'); $('saveEdit').disabled=true; $('cancelEdit').disabled=true;
+  try {let payload; if(kind==='playlist'){payload={name,description:$('editDescription').value.trim(),category:$('editCategory').value}; const file=$('editCover').files[0]; if(file)payload.cover_data=await coverData(file); else if($('removeCover').checked)payload.cover_data=null;} else {payload={title:name,artist:$('editArtist').value.trim()||'PACHA',playlist_id:$('editPlaylist').value,sort_order:$('editOrder').value===''?null:Number($('editOrder').value)};}
+  const {data,error}=await state.supabase.from(kind==='playlist'?'playlists':'tracks').update(payload).eq('id',id).select('id'); if(error)throw error; if(!data.length)throw new Error('Alteração não autorizada.'); $('editDialog').close(); await refreshData(); notify('Alterações salvas.');} catch(err){setMessage('editMessage',err.message);} finally{$('saveEdit').disabled=false;$('cancelEdit').disabled=false;}
 }
 function switchAdminTab(tab) {
   document.querySelectorAll('.admin-tab').forEach(b=>b.classList.toggle('active',b.dataset.adminTab===tab));

@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="icon" type="image/png" href="pacha-logo.png" />
-  <link rel="stylesheet" href="styles.css?v=2" />
+  <link rel="stylesheet" href="styles.css?v=3" />
 </head>
 <body>
   <div class="ambient ambient-one"></div><div class="ambient ambient-two"></div>
@@ -88,7 +88,7 @@
             <form id="playlistForm" class="admin-card"><p class="eyebrow">NOVA SESSÃO</p><h3>Criar playlist</h3><label>Nome da playlist<input id="playlistName" required maxlength="70" placeholder="Ex.: Repertório 2027" /></label><label>Descrição<textarea id="playlistDescription" rows="3" maxlength="180" placeholder="O que reúne esta playlist?"></textarea></label><label>Categoria<select id="playlistCategory"><option>Lançamentos</option><option>Ensaios</option><option>Repertório</option><option>Projetos</option><option>Composições</option><option>Outros</option></select></label><button class="primary-button full-button" type="submit">CRIAR PLAYLIST +</button><p id="playlistFormMessage" class="form-message"></p></form>
             <form id="uploadForm" class="admin-card"><p class="eyebrow">UPLOAD EXCLUSIVO</p><h3>Adicionar música</h3><label>Playlist<select id="uploadPlaylist" required><option value="">Selecione uma playlist</option></select></label><label>Nome da faixa<input id="trackTitle" required maxlength="100" placeholder="Nome da música" /></label><label>Artista / versão<input id="trackArtist" maxlength="100" placeholder="PACHA" /></label><label class="file-drop"><input id="audioFile" type="file" accept="audio/mpeg,audio/mp3,audio/*" required /><span class="file-icon">↑</span><strong>Escolher arquivo MP3</strong><small>Máximo recomendado: 50 MB por arquivo</small><span id="fileName" class="selected-file">Nenhum arquivo selecionado</span></label><button class="primary-button full-button" type="submit">ENVIAR FAIXA ↑</button><div id="uploadProgress" class="progress-wrap hidden"><div class="progress-track"><span id="uploadProgressBar"></span></div><small id="uploadProgressText">Enviando...</small></div><p id="uploadMessage" class="form-message"></p></form>
           </div>
-          <div class="admin-card admin-track-manager"><p class="eyebrow">CONTEÚDO PUBLICADO</p><h3>Gerenciar músicas</h3><div id="adminTrackList" class="admin-track-list"><p class="muted">Carregando...</p></div></div>
+          <div class="admin-card"><p class="eyebrow">COLEÇÕES</p><h3>Gerenciar playlists</h3><div id="adminPlaylistList"></div></div><div class="admin-card admin-track-manager"><p class="eyebrow">CONTEÚDO PUBLICADO</p><h3>Gerenciar músicas</h3><div id="adminTrackList" class="admin-track-list"><p class="muted">Carregando...</p></div></div>
         </div>
         <div id="adminMembersPanel" class="admin-panel hidden"><div class="admin-card"><p class="eyebrow">ACESSO AO HUB</p><h3>Solicitações e integrantes</h3><p class="muted">Aprove ou bloqueie o acesso à biblioteca da PACHA.</p><div id="membersList" class="members-list"></div></div></div>
       </section>
@@ -103,6 +103,6 @@
     <audio id="audioPlayer" preload="metadata"></audio>
   </div>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="app.js"></script>
+  <dialog id="editDialog" class="admin-card edit-dialog"><form id="editForm"><h3 id="editHeading"></h3><label>Nome<input id="editName" required maxlength="100"></label><label id="editDescriptionLabel">Descrição<textarea id="editDescription" maxlength="180"></textarea></label><label id="editCategoryLabel">Categoria<select id="editCategory"></select></label><label id="editCoverLabel">Capa personalizada (JPG, PNG ou WebP)<input id="editCover" type="file" accept="image/jpeg,image/png,image/webp"></label><label id="removeCoverLabel"><span><input id="removeCover" type="checkbox"> Remover capa atual</span></label><label id="editArtistLabel">Artista<input id="editArtist" maxlength="100"></label><label id="editPlaylistLabel">Playlist<select id="editPlaylist"></select></label><label id="editOrderLabel">Ordem de reprodução<input id="editOrder" type="number" min="1" max="1000000" step="1" placeholder="Automática"></label><p id="editMessage" class="form-message" role="status"></p><div class="admin-actions"><button type="button" class="small-action" id="cancelEdit">Cancelar</button><button type="submit" class="primary-button" id="saveEdit">Salvar</button></div></form></dialog><script type="module" src="app.js?v=3"></script>
 </body>
 </html>
