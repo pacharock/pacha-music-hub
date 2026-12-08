@@ -155,8 +155,42 @@ async function openPlaylist(id) {
   const tracks = orderedTracks(id);
   $('playlistHeader').innerHTML = `${coverMarkup(playlist,true)}<div><p class="eyebrow">${safeText(playlist.category || 'PACHA COLLECTION')}</p><h1>${safeText(playlist.name)}</h1><p>${safeText(playlist.description || 'Uma coleção musical da PACHA')} · ${tracks.length} faixas</p></div>`;
   $('playlistTracks').innerHTML = tracks.length ? tracks.map((t,i)=>trackRow(t,i,true)).join('') : '<p class="empty-state">Esta playlist ainda não tem músicas.</p>';
-  bindTrackRows($('playlistTracks'),tracks); navigate('playlist');
+  bindTrackRows($('playlistTracks'),tracks); renderReorder(playlist,tracks); navigate('playlist');
 }
+
+function renderReorder(playlist, tracks) {
+  const panel = $('reorderPanel'); panel.replaceChildren(); panel.hidden = !isAdmin() || tracks.length < 2;
+  if (panel.hidden) return;
+  const start = document.createElement('button'); start.className='small-action'; start.textContent='↕ Reordenar músicas'; panel.append(start);
+  start.onclick=()=>{
+    const draft=tracks.slice(); let busy=false; let dragged=null;
+    const draw=()=>{
+      panel.replaceChildren();
+      const heading=document.createElement('p'); heading.textContent='Arraste as faixas ou use as setas. Depois, salve a ordem.'; panel.append(heading);
+      const move=(from,to)=>{if(busy||from<0||to<0||to>=draft.length||from===to)return; draft.splice(to,0,draft.splice(from,1)[0]); draw();};
+      draft.forEach((track,i)=>{
+        const row=document.createElement('div'); row.className='admin-track-item'; row.draggable=!busy;
+        const label=document.createElement('div'); label.textContent=`${i+1}. ${track.title}`; row.append(label);
+        const actions=document.createElement('div'); actions.className='admin-actions';
+        for(const [symbol,delta,desc] of [['↑',-1,'Subir'],['↓',1,'Descer']]){const b=document.createElement('button'); b.className='small-action'; b.textContent=symbol; b.setAttribute('aria-label',`${desc} ${track.title}`); b.disabled=busy||i+delta<0||i+delta>=draft.length; b.onclick=()=>move(i,i+delta); actions.append(b);}
+        row.append(actions); panel.append(row);
+        row.ondragstart=e=>{dragged=track.id;e.dataTransfer.setData('text/plain',track.id);e.dataTransfer.effectAllowed='move';};
+        row.ondragover=e=>{if(!busy&&dragged)e.preventDefault();};
+        row.ondrop=e=>{e.preventDefault();const from=draft.findIndex(t=>t.id===dragged);dragged=null;move(from,i);}; row.ondragend=()=>{dragged=null;};
+      });
+      const cancel=document.createElement('button'); cancel.className='small-action';cancel.textContent='Cancelar';cancel.disabled=busy;cancel.onclick=()=>renderReorder(playlist,tracks);
+      const save=document.createElement('button');save.className='primary-button';save.textContent=busy?'Salvando…':'Salvar ordem';save.disabled=busy;
+      save.onclick=async()=>{if(busy||!isAdmin())return;busy=true;draw();try{
+        const {error}=await state.supabase.rpc('reorder_album_tracks',{album_id:playlist.id,track_ids:draft.map(t=>t.id)});if(error)throw error;
+        const positions=new Map(draft.map((t,i)=>[t.id,i+1])); state.tracks=state.tracks.map(t=>positions.has(t.id)?{...t,sort_order:positions.get(t.id)}:t);
+        if(state.currentTrack?.playlist_id===playlist.id && state.queue.every(t=>t.playlist_id===playlist.id)){state.queue=orderedTracks(playlist.id);state.queueIndex=state.queue.findIndex(t=>t.id===state.currentTrack.id);}
+        renderAdminTracks(); if(state.currentView==='playlist'&&panel.isConnected&&panel.dataset.album===playlist.id)openPlaylist(playlist.id); notify('Ordem salva.');
+      }catch(e){busy=false;if(panel.dataset.album===playlist.id)draw();notify(e.message);}};
+      const footer=document.createElement('div');footer.className='admin-actions';footer.append(cancel,save);panel.append(footer);
+    };draw();
+  }; panel.dataset.album=playlist.id;
+}
+
 function navigate(view) {
   state.currentView = view; if(view==='agenda') loadEvents(); if(view==='bio') loadHubBio();
   document.querySelectorAll('.content-view').forEach(el=>el.classList.add('hidden'));
@@ -317,5 +351,5 @@ $('bioForm').addEventListener('submit',async e=>{e.preventDefault();if(!isAdmin(
 init().catch(error=>{console.error(error);$('loginError').textContent='Erro ao iniciar o site. Confira as configurações.';});
 
 const validBioImage=x=>typeof x==='string'&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(x);
-function renderHubBio(b){for(const k of ['headline','bio'])$(k).textContent=b[k]||'';$('portrait').src=validBioImage(b.photo)?b.photo:'pacha-banner.webp';for(const k of ['awards','timeline','projects','links']){$(k).replaceChildren();for(const line of String(b[k]||'').split('\n').filter(x=>x.trim())){const el=document.createElement(k==='awards'?'div':'li');const [name,url]=line.split('|').map(x=>x.trim());if(['projects','links'].includes(k)&&url&&/^https:\/\//i.test(url)){const a=document.createElement('a');a.href=url;a.textContent=name;a.target='_blank';a.rel='noopener noreferrer';el.append(a);}else el.textContent=line;$(k).append(el);}}$('linksSection').hidden=!$('links').children.length;$('gallery').replaceChildren();for(const src of (Array.isArray(b.gallery)?b.gallery:[]).filter(validBioImage)){const img=document.createElement('img');img.src=src;img.alt='Foto de Pacha';img.loading='lazy';$('gallery').append(img);}$('gallerySection').hidden=!$('gallery').children.length;}
+function renderHubBio(b){for(const k of ['headline','bio'])$(k).textContent=b[k]||'';$('portrait').src=validBioImage(b.photo)?b.photo:'pacha-banner.webp';for(const k of ['awards','timeline','projects','links']){$(k).replaceChildren();for(const line of String(b[k]||'').split('\n').filter(x=>x.trim())){const el=document.createElement(k==='awards'?'div':'li');const [name,url]=line.split('|').map(x=>x.trim());if(['projects','links'].includes(k)&&url&&/^https:\/\//i.test(url)){const a=document.createElement('a');a.href=url;a.textContent=name;a.target='_blank';a.rel='noopener noreferrer';el.append(a);}else el.textContent=line;$(k).append(el);}}for(const k of ['awards','timeline','projects','links']) $(k).closest('.bio-section').classList.toggle('hidden',!$(k).children.length); $('bio').closest('.bio-section').classList.toggle('hidden',!$('bio').textContent.trim()); $('headline').classList.toggle('hidden',!$('headline').textContent.trim()); $('linksSection').hidden=!$('links').children.length;$('gallery').replaceChildren();for(const src of (Array.isArray(b.gallery)?b.gallery:[]).filter(validBioImage)){const img=document.createElement('img');img.src=src;img.alt='Foto de Pacha';img.loading='lazy';$('gallery').append(img);}$('gallerySection').hidden=!$('gallery').children.length; $('gallerySection').classList.toggle('hidden',!$('gallery').children.length);}
 async function loadHubBio(){renderHubBio(defaultBio);try{const {data,error}=await state.supabase.from("artist_bio").select("content").eq("id",1).maybeSingle();if(error)throw error;if(data?.content)renderHubBio({...defaultBio,...data.content});}catch(e){console.warn("Biografia padrão",e);}}
